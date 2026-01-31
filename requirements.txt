@@ -1,0 +1,92 @@
+# Core Framework
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pydantic==2.5.3
+pydantic-settings==2.1.0
+
+# Agent Frameworks (Choose one or use all)
+langgraph==0.0.20
+crewai==0.1.26
+google-generativeai==0.3.2
+
+# Database
+sqlalchemy==2.0.25
+asyncpg==0.29.0
+psycopg2-binary==2.9.9
+alembic==1.13.1
+pgvector==0.2.4
+
+# Redis
+redis==5.0.1
+hiredis==2.3.2
+
+# Vector Stores
+chromadb==0.4.22
+pinecone-client==3.0.0
+
+# Document Processing
+PyPDF2==3.0.1
+pdfplumber==0.10.3
+python-docx==1.1.0
+python-pptx==0.6.23
+Pillow==10.2.0
+pytesseract==0.3.10
+
+# OpenAI
+openai==1.10.0
+
+# LangSmith (Optional - for tracing)
+langsmith==0.1.0
+
+# Ragie (Optional - alternative RAG backend)
+ragie-sdk==0.1.0
+
+# Mem0 (Optional - alternative memory backend)
+mem0ai==0.0.9
+
+# Embeddings & NLP
+sentence-transformers==2.3.1
+tiktoken==0.5.2
+
+# Search
+elasticsearch==8.11.1
+
+# Monitoring & Observability
+prometheus-client==0.19.0
+prometheus-fastapi-instrumentator==6.1.0
+
+# Utilities
+python-dotenv==1.0.0
+python-multipart==0.0.6
+aiofiles==23.2.1
+httpx==0.26.0
+requests==2.31.0
+
+# Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.1.2
+
+# Testing
+pytest==7.4.4
+pytest-asyncio==0.23.3
+pytest-cov==4.1.0
+httpx==0.26.0
+faker==22.2.0
+
+# Data Generation
+reportlab==4.0.9
+
+# Logging
+python-json-logger==2.0.7
+
+# WebSocket
+websockets==12.0
+
+# Type Checking
+mypy==1.8.0
+
+# Code Quality
+black==24.1.1
+flake8==7.0.0
+isort==5.13.2
