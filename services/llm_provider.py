@@ -100,19 +100,36 @@ class OpenAIProvider(BaseLLMProvider):
         
         messages.append({"role": "user", "content": prompt})
         
+        def _request_params(use_max_completion_tokens: bool) -> Dict[str, Any]:
+            params = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": kwargs.get("temperature", self.temperature),
+                **{k: v for k, v in kwargs.items() if k not in ["temperature", "max_tokens"]}
+            }
+            max_tokens = kwargs.get("max_tokens", self.max_tokens)
+            if use_max_completion_tokens:
+                params["max_completion_tokens"] = max_tokens
+            else:
+                params["max_tokens"] = max_tokens
+            return params
+
         try:
             response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=kwargs.get("temperature", self.temperature),
-                max_tokens=kwargs.get("max_tokens", self.max_tokens),
-                **{k: v for k, v in kwargs.items() if k not in ["temperature", "max_tokens"]}
+                **_request_params(use_max_completion_tokens=False)
             )
-            
             return response.choices[0].message.content
-        
         except Exception as e:
-            logger.error(f"OpenAI generation error: {str(e)}")
+            err_text = str(e)
+            if "max_tokens" in err_text and "max_completion_tokens" in err_text:
+                logger.warning(
+                    "OpenAI model does not support max_tokens; retrying with max_completion_tokens."
+                )
+                response = await self.client.chat.completions.create(
+                    **_request_params(use_max_completion_tokens=True)
+                )
+                return response.choices[0].message.content
+            logger.error(f"OpenAI generation error: {err_text}")
             raise
     
     @traceable(name="openai_generate_json", run_type="llm")
@@ -132,21 +149,58 @@ class OpenAIProvider(BaseLLMProvider):
         
         messages.append({"role": "user", "content": prompt})
         
+        def _request_params(include_response_format: bool, use_max_completion_tokens: bool) -> Dict[str, Any]:
+            params = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": kwargs.get("temperature", self.temperature),
+                **{k: v for k, v in kwargs.items() if k not in ["temperature", "max_tokens"]}
+            }
+            max_tokens = kwargs.get("max_tokens", self.max_tokens)
+            if use_max_completion_tokens:
+                params["max_completion_tokens"] = max_tokens
+            else:
+                params["max_tokens"] = max_tokens
+            if include_response_format:
+                params["response_format"] = {"type": "json_object"}
+            return params
+
         try:
             response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=kwargs.get("temperature", self.temperature),
-                max_tokens=kwargs.get("max_tokens", self.max_tokens),
-                response_format={"type": "json_object"},
-                **{k: v for k, v in kwargs.items() if k not in ["temperature", "max_tokens"]}
+                **_request_params(include_response_format=True, use_max_completion_tokens=False)
             )
-            
             content = response.choices[0].message.content
             return json.loads(content)
-        
         except Exception as e:
-            logger.error(f"OpenAI JSON generation error: {str(e)}")
+            # Fallback when model doesn't support response_format=json_object
+            err_text = str(e)
+            if "response_format" in err_text and "json_object" in err_text:
+                logger.warning(
+                    "OpenAI model does not support response_format=json_object; retrying without it."
+                )
+                try:
+                    response = await self.client.chat.completions.create(
+                        **_request_params(include_response_format=False, use_max_completion_tokens=False)
+                    )
+                    content = response.choices[0].message.content
+                    return json.loads(content)
+                except Exception as retry_e:
+                    logger.error(f"OpenAI JSON generation error (retry): {str(retry_e)}")
+                    raise
+            if "max_tokens" in err_text and "max_completion_tokens" in err_text:
+                logger.warning(
+                    "OpenAI model does not support max_tokens; retrying with max_completion_tokens."
+                )
+                try:
+                    response = await self.client.chat.completions.create(
+                        **_request_params(include_response_format=True, use_max_completion_tokens=True)
+                    )
+                    content = response.choices[0].message.content
+                    return json.loads(content)
+                except Exception as retry_e:
+                    logger.error(f"OpenAI JSON generation error (retry): {str(retry_e)}")
+                    raise
+            logger.error(f"OpenAI JSON generation error: {err_text}")
             raise
     
     async def generate_stream(
@@ -163,22 +217,42 @@ class OpenAIProvider(BaseLLMProvider):
         
         messages.append({"role": "user", "content": prompt})
         
+        def _stream_params(use_max_completion_tokens: bool) -> Dict[str, Any]:
+            params = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": kwargs.get("temperature", self.temperature),
+                "stream": True,
+                **{k: v for k, v in kwargs.items() if k not in ["temperature", "max_tokens"]}
+            }
+            max_tokens = kwargs.get("max_tokens", self.max_tokens)
+            if use_max_completion_tokens:
+                params["max_completion_tokens"] = max_tokens
+            else:
+                params["max_tokens"] = max_tokens
+            return params
+
         try:
             stream = await self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=kwargs.get("temperature", self.temperature),
-                max_tokens=kwargs.get("max_tokens", self.max_tokens),
-                stream=True,
-                **{k: v for k, v in kwargs.items() if k not in ["temperature", "max_tokens"]}
+                **_stream_params(use_max_completion_tokens=False)
             )
-            
             async for chunk in stream:
                 if chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
-        
         except Exception as e:
-            logger.error(f"OpenAI streaming error: {str(e)}")
+            err_text = str(e)
+            if "max_tokens" in err_text and "max_completion_tokens" in err_text:
+                logger.warning(
+                    "OpenAI model does not support max_tokens; retrying stream with max_completion_tokens."
+                )
+                stream = await self.client.chat.completions.create(
+                    **_stream_params(use_max_completion_tokens=True)
+                )
+                async for chunk in stream:
+                    if chunk.choices[0].delta.content:
+                        yield chunk.choices[0].delta.content
+                return
+            logger.error(f"OpenAI streaming error: {err_text}")
             raise
     
     async def embed(self, text: str) -> List[float]:

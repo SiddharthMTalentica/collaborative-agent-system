@@ -1,13 +1,12 @@
 """
-Embedding generation service using OpenAI
+Embedding generation service using the configured LLM provider
 """
 
-from typing import List, Union
-import openai
-from openai import AsyncOpenAI
+from typing import List
 from config import settings
 from utils.logging_config import get_logger
 from utils.exceptions import EmbeddingException
+from services.llm_provider import LLMProviderFactory, BaseLLMProvider
 
 logger = get_logger(__name__)
 
@@ -16,11 +15,18 @@ class EmbeddingService:
     """Generate embeddings using OpenAI API"""
     
     def __init__(self):
-        self.client = AsyncOpenAI(api_key=settings.openai_api_key)
-        self.model = settings.openai_embedding_model
-        self.batch_size = 100  # OpenAI supports up to 2048 inputs per request
+        self.provider: BaseLLMProvider | None = None
+        self.provider_type: str | None = None
+        self.batch_size = 100  # Used by OpenAI provider internally
+        self._ensure_provider()
         
-        logger.info(f"Initialized embedding service with model: {self.model}")
+        logger.info(f"Initialized embedding service with provider: {self.provider_type}")
+
+    def _ensure_provider(self) -> None:
+        current_provider = settings.llm_provider.lower()
+        if self.provider is None or self.provider_type != current_provider:
+            self.provider = LLMProviderFactory.create_from_config(settings)
+            self.provider_type = current_provider
     
     async def generate_embedding(self, text: str) -> List[float]:
         """
@@ -35,19 +41,12 @@ class EmbeddingService:
         if not text or not text.strip():
             raise EmbeddingException("Empty text provided for embedding")
         
+        self._ensure_provider()
+
         try:
-            response = await self.client.embeddings.create(
-                model=self.model,
-                input=text.strip()
-            )
-            
-            embedding = response.data[0].embedding
+            embedding = await self.provider.embed(text.strip())
             logger.debug(f"Generated embedding with dimension: {len(embedding)}")
             return embedding
-            
-        except openai.APIError as e:
-            logger.error(f"OpenAI API error: {str(e)}")
-            raise EmbeddingException(f"OpenAI API error: {str(e)}")
         except Exception as e:
             logger.error(f"Error generating embedding: {str(e)}")
             raise EmbeddingException(f"Failed to generate embedding: {str(e)}")
@@ -74,43 +73,29 @@ class EmbeddingService:
         if not valid_texts:
             raise EmbeddingException("No valid texts provided for embedding")
         
-        all_embeddings = []
-        
-        # Process in batches
-        for i in range(0, len(valid_texts), self.batch_size):
-            batch = valid_texts[i:i + self.batch_size]
-            
-            try:
-                response = await self.client.embeddings.create(
-                    model=self.model,
-                    input=batch
-                )
-                
-                batch_embeddings = [item.embedding for item in response.data]
-                all_embeddings.extend(batch_embeddings)
-                
-                logger.info(f"Generated embeddings for batch {i // self.batch_size + 1} ({len(batch)} texts)")
-                
-            except openai.APIError as e:
-                logger.error(f"OpenAI API error in batch {i // self.batch_size + 1}: {str(e)}")
-                raise EmbeddingException(f"OpenAI API error: {str(e)}")
-            except Exception as e:
-                logger.error(f"Error generating embeddings for batch: {str(e)}")
-                raise EmbeddingException(f"Failed to generate embeddings: {str(e)}")
-        
-        logger.info(f"Generated {len(all_embeddings)} embeddings total")
-        return all_embeddings
+        self._ensure_provider()
+
+        try:
+            all_embeddings = await self.provider.embed_batch(valid_texts)
+            logger.info(f"Generated {len(all_embeddings)} embeddings total")
+            return all_embeddings
+        except Exception as e:
+            logger.error(f"Error generating embeddings for batch: {str(e)}")
+            raise EmbeddingException(f"Failed to generate embeddings: {str(e)}")
     
     def get_embedding_dimension(self) -> int:
         """Get the dimension of embeddings"""
-        # text-embedding-3-small has 1536 dimensions
-        # text-embedding-3-large has 3072 dimensions
-        if "small" in self.model:
+        provider = settings.llm_provider.lower()
+        if provider == "openai":
+            model = settings.openai_embedding_model
+            if "small" in model:
+                return 1536
+            if "large" in model:
+                return 3072
             return 1536
-        elif "large" in self.model:
-            return 3072
-        else:
-            return 1536  # default
+        if provider == "gemini":
+            return 768
+        return 1536
 
 
 # Synchronous version for non-async contexts
@@ -118,7 +103,10 @@ class SyncEmbeddingService:
     """Synchronous embedding service"""
     
     def __init__(self):
-        self.client = openai.OpenAI(api_key=settings.openai_api_key)
+        if settings.llm_provider.lower() != "openai":
+            raise EmbeddingException("SyncEmbeddingService supports only OpenAI. Use EmbeddingService for Gemini.")
+        from openai import OpenAI
+        self.client = OpenAI(api_key=settings.openai_api_key)
         self.model = settings.openai_embedding_model
         self.batch_size = 100
     
@@ -164,3 +152,4 @@ class SyncEmbeddingService:
                 raise EmbeddingException(f"Failed to generate embeddings: {str(e)}")
         
         return all_embeddings
+    

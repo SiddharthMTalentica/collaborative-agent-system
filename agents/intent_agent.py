@@ -61,7 +61,19 @@ class IntentAgent(BaseAgent):
         except Exception as e:
             logger.warning(f"LLM classification failed, using fallback: {str(e)}")
             result = self._classify_with_rules(query_text)
-        
+
+         # Normalize intent/urgency to supported enum values
+        result['intent'] = self._normalize_enum_value(
+            result.get('intent'),
+            {intent.value for intent in IntentType},
+            default='information'
+        )
+        result['urgency'] = self._normalize_enum_value(
+            result.get('urgency'),
+            {level.value for level in UrgencyLevel},
+            default='medium'
+        )
+
         # Add metadata
         result['original_metadata'] = metadata
         
@@ -69,6 +81,15 @@ class IntentAgent(BaseAgent):
         
         return result
     
+    def _normalize_enum_value(self, value: Any, allowed: set, default: str) -> str:
+        """Ensure enum-backed fields only use allowed values."""
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in allowed:
+                return normalized
+        logger.warning(f"Invalid enum value '{value}', defaulting to '{default}'")
+        return default
+
     async def _classify_with_llm(self, query: str) -> Dict[str, Any]:
         """Use LLM for intent classification"""
         

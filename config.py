@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     
     # Gemini (Google AI)
     gemini_api_key: str = Field(default="")
-    gemini_model: str = Field(default="gemini-pro")
+    gemini_model: str = Field(default="gemini-2.5-pro")
     gemini_temperature: float = Field(default=0.7)
     gemini_max_tokens: int = Field(default=2000)
     

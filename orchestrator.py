@@ -155,7 +155,8 @@ class LangGraphOrchestrator:
             self._route_after_planner,
             {
                 "parallel": "intent",  # Intent and Memory run in parallel
-                "serial": "intent"
+                "serial": "intent",
+                "adaptive": "intent"            
             }
         )
         
@@ -426,6 +427,9 @@ class LangGraphOrchestrator:
     def _route_after_planner(self, state: AgentState) -> str:
         """Decide routing after planner based on execution strategy"""
         strategy = state.get('planner_output', {}).get('strategy', 'parallel')
+        if strategy not in {"parallel", "serial", "adaptive"}:
+            logger.warning(f"Unknown planner strategy '{strategy}', defaulting to 'parallel'")
+            strategy = "parallel"
         logger.info(f"Routing after planner: strategy={strategy}")
         return strategy
     
@@ -694,11 +698,20 @@ class LangGraphOrchestrator:
             
         except Exception as e:
             logger.error(f"LangGraph query processing failed: {str(e)}")
-            
-            # Update query with error
-            query_record.agent_trace = sanitize_for_json({})
-            query_record.completed_at = datetime.now()
-            await db.commit()
+            # Ensure the session is clean before writing error state
+            try:
+                await db.rollback()
+            except Exception as rollback_error:
+                logger.warning(f"Rollback failed after error: {rollback_error}")
+
+            # Update query with error (best-effort)
+            try:
+                query_record.agent_trace = sanitize_for_json({})
+                query_record.completed_at = datetime.now()
+                db.add(query_record)
+                await db.commit()
+            except Exception as commit_error:
+                logger.error(f"Failed to persist error state: {commit_error}")
             
             await self._stream_update(stream_callback, 'error', 'failed', {'error': str(e)})
             
@@ -720,7 +733,7 @@ class LangGraphOrchestrator:
             agent_type=meta.get('agent_type', agent_name),
             execution_order=order,
             input_data={},
-            output_data=output,
+            output_data=sanitize_for_json(output),
             execution_time_ms=meta.get('execution_time_ms', 0),
             status='success',
             started_at=datetime.now(),

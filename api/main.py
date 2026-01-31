@@ -4,26 +4,28 @@ FastAPI Application - Main entry point
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, HTTPException, status, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponsefrom pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 import uuid
 import json
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from database import get_db, Base, async_engine
+from sqlalchemy.ext.asyncio import AsyncSessionfrom database import get_db, Base, async_engine
 from database.models import User, Session as DBSession, Document, Query
 from orchestrator import LangGraphOrchestrator
+from agents.reasoning_agent import ReasoningAgent
 from services import redis_client, vector_store, EmbeddingService
 from services.llm_provider import LLMProviderFactory
+from services.llm_provider import LLMProviderFactory, BaseLLMProvider
 from services.langsmith_service import initialize_langsmith
 from services.ragie_service import RagieService
 from services.mem0_service import Mem0Service
+from services.event_bus import event_bus
 from components.rag import DocumentProcessor, ChunkingStrategy
 from config import settings
 from utils.logging_config import setup_logging, get_logger
 from utils.exceptions import AgentSystemException
+from pathlib import Path
 
 # Setup logging
 setup_logging(settings.log_level, "logs/app.log")
@@ -323,6 +325,112 @@ async def websocket_query(
         logger.error(f"WebSocket error: {str(e)}")
         await websocket.send_json({"error": str(e)})
         await websocket.close()
+
+
+# Reasoning agent test endpoint (sample data)
+@app.post("/api/agents/reasoning/test")
+async def test_reasoning_agent(
+    body: Optional[ReasoningTestRequest] = None,
+    use_dummy: bool = True
+):
+    """Run ReasoningAgent with sample data and return output."""
+    default_input = {
+        "text": "I'm not able to see past order",
+        "metadata": {"type": "query"}
+    }
+    default_context = {
+        "session_id": "sample-session",
+        "query_id": "sample-query",
+        "intent": {
+            "intent": "order_history_visibility_issue",
+            "urgency": "medium",
+            "entities": {
+                "feature": "order history",
+                "platform": "web",
+                "error_code": None
+            }
+        },
+        "retrieval": {
+            "retrieved_documents": [
+                {
+                    "id": "doc1",
+                    "content": "Order history may be hidden when filters are set to 'Last 30 days'. Clear filters or expand date range.",
+                    "metadata": {"source": "kb", "category": "order-history"},
+                    "similarity": 0.91
+                },
+                {
+                    "id": "doc2",
+                    "content": "Account migration can move past orders to a legacy view. Check the 'Legacy Orders' tab.",
+                    "metadata": {"source": "runbook", "category": "account-migration"},
+                    "similarity": 0.87
+                }
+            ]
+        },
+        "memory": {
+            "episodic_memory": [
+                {"content": "User reported not seeing orders older than 3 months on the web app."}
+            ],
+            "semantic_memory": [
+                {
+                    "concept": "order history visibility",
+                    "description": "Orders older than 90 days may require switching to the Legacy Orders view."
+                }
+            ],
+            "working_memory": [{"type": "context", "data": "order history visibility issue"}]
+        }
+    }
+    sample_input = body.sample_input if body and body.sample_input else default_input
+    sample_context = body.sample_context if body and body.sample_context else default_context
+
+    if use_dummy:
+        class DummyLLMProvider(BaseLLMProvider):
+            async def generate(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> str:
+                return "ok"
+
+            async def generate_json(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> Dict[str, Any]:
+                return {
+                    "key_findings": ["ERR500 seen in payments service"],
+                    "correlations": ["payments incident last week"],
+                    "root_cause_hypothesis": "payments gateway instability",
+                    "recommended_actions": ["check gateway logs"],
+                    "confidence": 0.7,
+                    "requires_escalation": False,
+                    "reasoning": "ok"
+                }
+
+            async def generate_stream(self, prompt: str, system_prompt: Optional[str] = None, **kwargs):
+                yield "ok"
+
+            async def embed(self, text: str) -> List[float]:
+                return [0.0]
+
+            async def embed_batch(self, texts: List[str]) -> List[List[float]]:
+                return [[0.0] for _ in texts]
+
+        agent = ReasoningAgent(DummyLLMProvider(api_key="x", model="x"))
+    else:
+        agent = ReasoningAgent(llm_provider)
+
+    output = await agent._execute(sample_input, sample_context)
+    return {
+        "sample_input": sample_input,
+        "sample_context": sample_context,
+        "output": output,
+        "note": "Set use_dummy=false to run with real LLM provider"
+    }
+
+
+def _rebuild_orchestrator() -> None:
+    """Rebuild LLM provider and orchestrator after provider changes"""
+    global llm_provider, orchestrator, embedding_service
+    llm_provider = LLMProviderFactory.create_from_config(settings)
+    orchestrator = LangGraphOrchestrator(
+        llm_provider=llm_provider,
+        ragie_service=ragie_service,
+        mem0_service=mem0_service
+    )
+    embedding_service = EmbeddingService()
+    logger.info(f"LLM provider switched to {settings.llm_provider}: {type(llm_provider).__name__}")
 
 
 # Document Management

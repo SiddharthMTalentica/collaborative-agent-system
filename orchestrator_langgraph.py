@@ -560,7 +560,7 @@ class LangGraphOrchestrator:
             agent_type=meta.get('agent_type', agent_name),
             execution_order=order,
             input_data={},
-            output_data=output,
+            output_data=sanitize_for_json(output),
             execution_time_ms=meta.get('execution_time_ms', 0),
             status='success',
             started_at=datetime.now(),
